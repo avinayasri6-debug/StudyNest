@@ -10,7 +10,8 @@ import {
   IconCheckCircle,
   IconAward,
   IconSparkles,
-  IconChevronDown
+  IconChevronDown,
+  IconUser
 } from './Icons';
 import { getActiveCurriculumSubjects, getAllSubjectTopics, parseSemesterNumber } from '../data/curriculumData';
 import { ACADEMIC_YEARS } from '../data/branchesData';
@@ -21,6 +22,10 @@ import { VIDEO_LESSONS } from '../data/videosData';
 export default function TopNav({
   profile,
   onOpenProfile,
+  authSession,
+  syncStatus = 'Offline',
+  pendingSyncCount = 0,
+  onOpenAuth,
   onToggleSidebar,
   searchTerm,
   onSearchChange,
@@ -527,6 +532,7 @@ export default function TopNav({
                 top: 'calc(100% + 8px)',
                 right: 0,
                 width: '300px',
+                maxWidth: 'calc(100vw - 24px)',
                 backgroundColor: '#FFFFFF',
                 borderRadius: 'var(--radius-md, 12px)',
                 boxShadow: 'var(--shadow-elevation, 0 16px 36px rgba(28, 56, 41, 0.16))',
@@ -591,9 +597,71 @@ export default function TopNav({
           )}
         </div>
 
+        {/* Account & Live Sync Status Pill (Synced | Syncing | Offline | Sync failed) */}
+        <button
+          type="button"
+          onClick={onOpenAuth}
+          style={{
+            cursor: 'pointer',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '6px',
+            marginLeft: '4px',
+            padding: '5px 11px',
+            borderRadius: 'var(--radius-full)',
+            backgroundColor:
+              syncStatus === 'Sync failed'
+                ? '#FEF2F2'
+                : authSession?.user
+                  ? 'rgba(104, 143, 120, 0.14)'
+                  : '#FFFFFF',
+            border:
+              syncStatus === 'Sync failed'
+                ? '1px solid #FECACA'
+                : authSession?.user
+                  ? '1px solid var(--border-sage)'
+                  : '1px solid var(--border-card)',
+            color: syncStatus === 'Sync failed' ? '#991B1B' : 'var(--forest-950)',
+            fontSize: '12px',
+            fontWeight: 600,
+            boxShadow: 'var(--shadow-sm)'
+          }}
+          title={
+            authSession?.user
+              ? `Account: ${authSession.user.email} · Status: ${syncStatus}${pendingSyncCount > 0 ? ` (${pendingSyncCount} queued)` : ''}`
+              : 'Offline · Sign in to sync with cloud'
+          }
+        >
+          <span
+            style={{
+              width: '7px',
+              height: '7px',
+              borderRadius: '50%',
+              backgroundColor:
+                syncStatus === 'Synced'
+                  ? '#2E7D32'
+                  : syncStatus === 'Syncing'
+                    ? '#D97706'
+                    : syncStatus === 'Sync failed'
+                      ? '#DC2626'
+                      : '#94A3B8'
+            }}
+          />
+          <IconUser size={13} />
+          <span className="top-profile-label">
+            {authSession?.user ? syncStatus : 'Offline'}
+          </span>
+        </button>
+
         {/* Student Profile Quick Trigger */}
         <div
           onClick={onOpenProfile}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              onOpenProfile?.();
+            }
+          }}
           style={{
             cursor: 'pointer',
             display: 'flex',

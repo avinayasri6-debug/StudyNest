@@ -8,6 +8,7 @@ import {
   IconCalendar,
   IconAward,
   IconSparkles,
+  IconLayers,
   IconX
 } from './Icons';
 
@@ -17,10 +18,13 @@ export default function Sidebar({
   isOpen,
   onClose,
   profile,
-  onOpenProfile
+  onOpenProfile,
+  authSession,
+  onOpenAuth
 }) {
   const NAV_ITEMS = [
     { id: 'dashboard', label: 'Dashboard', icon: IconDashboard },
+    { id: 'learning-studio', label: 'Learning Studio', icon: IconLayers },
     { id: 'ai-assistant', label: 'AI Study Assistant', icon: IconSparkles },
     { id: 'subjects', label: 'My Courses', icon: IconBook },
     { id: 'python', label: 'Python Academy', icon: IconPython },
@@ -94,7 +98,44 @@ export default function Sidebar({
         </div>
 
         {/* Student Profile Footer (Clickable to edit profile) */}
-        <div className="sidebar-footer">
+        <div className="sidebar-footer" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <button
+            type="button"
+            onClick={() => {
+              onOpenAuth?.();
+              if (onClose) onClose();
+            }}
+            style={{
+              width: '100%',
+              padding: '7px 10px',
+              borderRadius: '8px',
+              border: authSession?.user ? '1px solid var(--border-sage)' : '1px solid var(--border-card)',
+              backgroundColor: authSession?.user ? 'rgba(104, 143, 120, 0.12)' : 'var(--bg-card-warm)',
+              color: 'var(--forest-950)',
+              fontSize: '12px',
+              fontWeight: 600,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              cursor: 'pointer'
+            }}
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+              <span
+                style={{
+                  width: '7px',
+                  height: '7px',
+                  borderRadius: '50%',
+                  backgroundColor: authSession?.user ? '#2E7D32' : '#94A3B8'
+                }}
+              />
+              {authSession?.user ? 'Account Connected' : 'Sign In / Register'}
+            </span>
+            <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+              {authSession?.user ? 'Manage' : 'Optional'}
+            </span>
+          </button>
+
           <div
             className="student-card"
             onClick={onOpenProfile}

@@ -296,7 +296,9 @@ export default function AIAssistantView({
     activeChat = conversations[0];
   }
 
-  // Auto-scroll chat to bottom
+  // Auto-scroll chat to bottom only when messages or loading state exist;
+  // when empty, keep welcome & starter prompts scrolled cleanly to top
+  const messagesCount = activeChat?.messages?.length || 0;
   const scrollToBottom = (smooth = true) => {
     if (messagesEndRef.current) {
       messagesEndRef.current.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto' });
@@ -304,8 +306,10 @@ export default function AIAssistantView({
   };
 
   useEffect(() => {
-    scrollToBottom(false);
-  }, [activeChatId, activeChat?.messages?.length, isLoading]);
+    if (messagesCount > 0 || isLoading) {
+      scrollToBottom(false);
+    }
+  }, [activeChatId, messagesCount, isLoading]);
 
   // Start a new chat session
   const handleStartNewChat = () => {
@@ -920,7 +924,15 @@ export default function AIAssistantView({
                   <div
                     key={idx}
                     className="ai-starter-prompt-card"
+                    role="button"
+                    tabIndex={0}
                     onClick={() => handleStarterPromptClick(starter)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        handleStarterPromptClick(starter);
+                      }
+                    }}
                   >
                     <div className="ai-starter-prompt-title">
                       <span>{starter.title}</span>

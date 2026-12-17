@@ -358,6 +358,15 @@
   margin: 0 auto;
 }
 
+.page-scroll-area.page-scroll-area-ai {
+  padding: 8px 16px 10px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 72px);
+  max-height: calc(100vh - 72px);
+}
+
 /* ============================================================
    Welcome Section & Academic Header
    ============================================================ */
@@ -1353,7 +1362,7 @@
   inset: 0;
   background-color: rgba(14, 27, 19, 0.55);
   backdrop-filter: blur(5px);
-  z-index: 99;
+  z-index: 200;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1480,7 +1489,7 @@
   position: fixed;
   bottom: 24px;
   right: 28px;
-  z-index: 100;
+  z-index: 250;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1553,9 +1562,11 @@
     max-width: 84vw;
     transform: translateX(-100%);
     box-shadow: 0 0 40px rgba(0, 0, 0, 0.22);
-    z-index: 100;
+    z-index: 150;
     padding-top: env(safe-area-inset-top, 0px);
     padding-bottom: env(safe-area-inset-bottom, 0px);
+    pointer-events: none;
+    visibility: hidden;
   }
 
   .sidebar .nav-badge {
@@ -1564,6 +1575,8 @@
 
   .sidebar.open {
     transform: translateX(0);
+    pointer-events: auto;
+    visibility: visible;
   }
 
   .sidebar-backdrop {
@@ -1571,7 +1584,7 @@
     inset: 0;
     background-color: rgba(14, 27, 19, 0.5);
     backdrop-filter: blur(4px);
-    z-index: 95;
+    z-index: 140;
     display: none;
   }
 

@@ -691,7 +691,15 @@ export default function AuthModal({
                       { label: 'Keys Audited', value: activeMigrationPreview.totals.totalKeysInspected, sub: `${activeMigrationPreview.totals.keysPresentInBrowser} present` },
                       { label: 'Local Records', value: activeMigrationPreview.totals.totalLocalRecords, sub: `Queue: ${activeMigrationPreview.totals.offlineQueueCount}` },
                       { label: 'Cloud Records', value: activeMigrationPreview.totals.totalCloudRecords, sub: activeMigrationPreview.cloudConnected ? 'Live RLS' : 'Not connected' },
-                      { label: 'Safe to Migrate', value: activeMigrationPreview.totals.totalSafeToMigrate, color: 'var(--forest-800)' },
+                      {
+                        label: 'Safe to Migrate',
+                        value: activeMigrationPreview.totals.totalSafeToMigrate,
+                        sub:
+                          activeMigrationPreview.totals.totalExcludedSamples > 0
+                            ? `${activeMigrationPreview.totals.totalExcludedSamples} sample excluded`
+                            : undefined,
+                        color: 'var(--forest-800)'
+                      },
                       { label: 'Possible Dups', value: activeMigrationPreview.totals.totalPossibleDuplicates, color: '#92400E' },
                       { label: 'Needs Review', value: activeMigrationPreview.totals.totalManualAttention, sub: `${activeMigrationPreview.totals.totalConflicts} conflicts`, color: activeMigrationPreview.totals.totalManualAttention > 0 ? '#991B1B' : 'var(--forest-800)' }
                     ].map((stat) => (
@@ -756,7 +764,8 @@ export default function AuthModal({
                               showAllRegistryKeys ||
                               row.keyPresentInBrowser ||
                               row.cloudCount > 0 ||
-                              row.manualAttentionCount > 0
+                              row.manualAttentionCount > 0 ||
+                              (row.excludedSampleCount || 0) > 0
                           )
                           .map((row) => (
                             <tr key={row.storageKey} style={{ borderTop: '1px solid var(--border-card)' }}>
@@ -765,6 +774,23 @@ export default function AuthModal({
                                 <div style={{ fontSize: '10.5px', color: 'var(--text-muted)' }}>
                                   <code>{row.storageKey}</code>
                                 </div>
+                                {(row.excludedSampleCount || 0) > 0 && (
+                                  <div
+                                    style={{
+                                      display: 'inline-block',
+                                      marginTop: '3px',
+                                      padding: '1px 6px',
+                                      borderRadius: '999px',
+                                      backgroundColor: 'rgba(104, 143, 120, 0.14)',
+                                      border: '1px solid var(--border-sage)',
+                                      color: 'var(--forest-800)',
+                                      fontSize: '10px',
+                                      fontWeight: 700
+                                    }}
+                                  >
+                                    {row.excludedSampleCount} built-in sample{row.excludedSampleCount === 1 ? '' : 's'} excluded
+                                  </div>
+                                )}
                               </td>
                               <td style={{ padding: '6px 6px' }}>
                                 <div style={{ fontSize: '11px', color: 'var(--forest-900)' }}>{row.supabaseTable}</div>
@@ -836,6 +862,34 @@ export default function AuthModal({
                       </div>
                       {activeMigrationPreview.domainRows
                         .flatMap((r) => r.attentionItems.map((it) => ({ domain: r.label, ...it })))
+                        .slice(0, 20)
+                        .map((it, idx) => (
+                          <div key={idx}>
+                            • <strong>{it.domain}</strong> [{it.sampleLabel}]: {it.reason}
+                          </div>
+                        ))}
+                    </div>
+                  )}
+
+                  {/* Excluded Built-In Sample Records List */}
+                  {activeMigrationPreview.domainRows.some((r) => (r.excludedSampleItems?.length || 0) > 0) && (
+                    <div
+                      style={{
+                        padding: '10px 12px',
+                        borderRadius: '8px',
+                        backgroundColor: 'rgba(104, 143, 120, 0.1)',
+                        border: '1px solid var(--border-sage)',
+                        color: 'var(--forest-950)',
+                        fontSize: '11.5px',
+                        maxHeight: '120px',
+                        overflowY: 'auto'
+                      }}
+                    >
+                      <div style={{ fontWeight: 700, marginBottom: '4px' }}>
+                        Excluded Built-In Sample Records ({activeMigrationPreview.totals.totalExcludedSamples}) — Kept Locally Only
+                      </div>
+                      {activeMigrationPreview.domainRows
+                        .flatMap((r) => (r.excludedSampleItems || []).map((it) => ({ domain: r.label, ...it })))
                         .slice(0, 20)
                         .map((it, idx) => (
                           <div key={idx}>

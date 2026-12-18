@@ -5,9 +5,25 @@ import {
 import { fetchExtendedCloudDomains } from './backupService';
 import { parseSemesterNumber } from '../data/curriculumData';
 
-const DEFAULT_EXAM_IDS = new Set(['exam-1', 'exam-2', 'exam-3', 'exam-4']);
+export const DEFAULT_EXAM_IDS = new Set(['exam-1', 'exam-2', 'exam-3', 'exam-4']);
 const DEFAULT_PLAN_IDS = new Set(Array.from({ length: 12 }, (_, idx) => `plan-${idx + 1}`));
 const VALID_PYTHON_MODULE_IDS = new Set(Array.from({ length: 15 }, (_, idx) => `py-mod-${idx + 1}`));
+
+/**
+ * Returns true when an examination schedule entry is one of the built-in sample records (exam-1..exam-4).
+ */
+export function isBuiltInSampleExam(exam) {
+  return Boolean(exam && typeof exam === 'object' && DEFAULT_EXAM_IDS.has(String(exam.id || '').trim()));
+}
+
+/**
+ * Filters a localStorage upcomingExams array down to genuine student-created migration candidates,
+ * excluding built-in sample records without modifying the source array or localStorage.
+ */
+export function filterMigratableUpcomingExams(exams) {
+  if (!Array.isArray(exams)) return [];
+  return exams.filter((exam) => !isBuiltInSampleExam(exam));
+}
 
 /**
  * Authoritative registry of all 34 studynest_* localStorage keys mapped to Supabase tables & view hydration status.
@@ -111,7 +127,9 @@ function makeEmptyDomainResult(entry, overrides = {}) {
     conflictCount: 0,
     invalidOrUnsupportedCount: 0,
     manualAttentionCount: 0,
+    excludedSampleCount: 0,
     attentionItems: [],
+    excludedSampleItems: [],
     ...overrides
   };
 }
@@ -124,6 +142,11 @@ function classifyLocalItemsAgainstCloud({
   getId = (x) => String(x?.id || ''),
   getNaturalKey = null,
   isDefaultSample = () => false,
+  isExcludedSample = () => false,
+  getExcludedReason = (x) => {
+    const desc = [x?.subjectCode, x?.examType || x?.title].filter(Boolean).join(' — ');
+    return `Built-in sample record${desc ? ` (${desc})` : ''} — excluded from migration; preserved locally`;
+  },
   areEquivalent = null,
   getLocalTs = (x) => parseTsMs(x?._localUpdatedAt || x?.updatedAt || x?.createdAt),
   getCloudTs = (x) => parseTsMs(x?._cloudUpdatedAt || x?.updatedAt || x?.created_at || x?.recordedAt),
@@ -151,6 +174,17 @@ function classifyLocalItemsAgainstCloud({
 
   localItems.forEach((item, idx) => {
     const label = String(item?.title || item?.name || item?.topic || item?.testTitle || item?.id || `#${idx + 1}`).slice(0, 60);
+    if (isExcludedSample(item)) {
+      row.excludedSampleCount++;
+      row.excludedSampleItems.push({
+        category: 'excluded_sample',
+        id: getId(item) || label,
+        sampleLabel: String(item?.id || label).slice(0, 60),
+        reason: getExcludedReason(item)
+      });
+      return;
+    }
+
     const validRes = validateItem(item);
     if (!validRes.ok) {
       row.invalidOrUnsupportedCount++;
@@ -595,7 +629,7 @@ export async function generateMigrationPreview({ currentUser = null } = {}) {
           cloudItems: cloudList,
           validateItem: (e) => (isPlainObject(e) && /^\d{4}-\d{2}-\d{2}$/.test(e.date || '') ? { ok: true } : { ok: false, reason: 'Invalid YYYY-MM-DD exam date' }),
           getNaturalKey: (e) => `${e.date}::${String(e.subjectCode || '').trim().toLowerCase()}::${String(e.examType || e.title || '').trim().toLowerCase()}`,
-          isDefaultSample: (e) => DEFAULT_EXAM_IDS.has(e.id),
+          isExcludedSample: isBuiltInSampleExam,
           areEquivalent: (l, c) => String(l.examType || l.title || '') === String(c.examType || c.title || '') && String(l.date || '') === String(c.date || '')
         })
       );
@@ -951,6 +985,7 @@ export async function generateMigrationPreview({ currentUser = null } = {}) {
       totalConflicts: acc.totalConflicts + r.conflictCount,
       totalInvalidOrUnsupported: acc.totalInvalidOrUnsupported + r.invalidOrUnsupportedCount,
       totalManualAttention: acc.totalManualAttention + r.manualAttentionCount,
+      totalExcludedSamples: acc.totalExcludedSamples + (r.excludedSampleCount || 0),
       unhydratedDomainCount: acc.unhydratedDomainCount + (r.hydrationStatus === 'unhydrated_cloud' ? 1 : 0),
       unhydratedDomainsWithCloudData: acc.unhydratedDomainsWithCloudData + (r.hydrationStatus === 'unhydrated_cloud' && r.cloudCount > 0 ? 1 : 0),
       offlineQueueCount: acc.offlineQueueCount
@@ -965,6 +1000,7 @@ export async function generateMigrationPreview({ currentUser = null } = {}) {
       totalConflicts: 0,
       totalInvalidOrUnsupported: 0,
       totalManualAttention: 0,
+      totalExcludedSamples: 0,
       unhydratedDomainCount: 0,
       unhydratedDomainsWithCloudData: 0,
       offlineQueueCount: readOfflineQueueLengthReadOnly(userId)

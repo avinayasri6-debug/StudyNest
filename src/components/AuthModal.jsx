@@ -874,28 +874,81 @@ export default function AuthModal({
                   {/* Excluded Built-In Sample Records List */}
                   {activeMigrationPreview.domainRows.some((r) => (r.excludedSampleItems?.length || 0) > 0) && (
                     <div
+                      data-testid="migration-excluded-section"
                       style={{
-                        padding: '10px 12px',
-                        borderRadius: '8px',
+                        flexShrink: 0,
+                        padding: '12px 14px',
+                        borderRadius: '10px',
                         backgroundColor: 'rgba(104, 143, 120, 0.1)',
                         border: '1px solid var(--border-sage)',
                         color: 'var(--forest-950)',
-                        fontSize: '11.5px',
-                        maxHeight: '120px',
-                        overflowY: 'auto'
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '8px'
                       }}
                     >
-                      <div style={{ fontWeight: 700, marginBottom: '4px' }}>
-                        Excluded Built-In Sample Records ({activeMigrationPreview.totals.totalExcludedSamples}) — Kept Locally Only
+                      <div>
+                        <div style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--forest-950)' }}>
+                          Excluded Built-In Sample Records ({activeMigrationPreview.totals.totalExcludedSamples}) — Kept Locally Only
+                        </div>
+                        <div style={{ fontSize: '11.5px', color: 'var(--text-secondary)', marginTop: '2px', lineHeight: 1.4 }}>
+                          Kept in browser storage only and excluded from Supabase migration.
+                        </div>
                       </div>
-                      {activeMigrationPreview.domainRows
-                        .flatMap((r) => (r.excludedSampleItems || []).map((it) => ({ domain: r.label, ...it })))
-                        .slice(0, 20)
-                        .map((it, idx) => (
-                          <div key={idx}>
-                            • <strong>{it.domain}</strong> [{it.sampleLabel}]: {it.reason}
-                          </div>
-                        ))}
+
+                      <div
+                        className="migration-excluded-scroll"
+                        data-testid="migration-excluded-list"
+                        tabIndex={0}
+                        aria-label="Excluded built-in sample records list"
+                        style={{
+                          minHeight: '110px',
+                          maxHeight: '168px',
+                          paddingRight: '6px',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '6px'
+                        }}
+                      >
+                        {activeMigrationPreview.domainRows
+                          .flatMap((r) => (r.excludedSampleItems || []).map((it) => ({ domain: r.label, ...it })))
+                          .map((it, idx) => (
+                            <div
+                              key={`${it.domain}-${it.id || it.sampleLabel}-${idx}`}
+                              data-testid={`excluded-item-${it.sampleLabel}`}
+                              style={{
+                                flexShrink: 0,
+                                padding: '8px 10px',
+                                borderRadius: '7px',
+                                backgroundColor: '#FFFFFF',
+                                border: '1px solid var(--border-card)',
+                                fontSize: '12px',
+                                lineHeight: 1.45,
+                                wordBreak: 'break-word'
+                              }}
+                            >
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', marginBottom: '2px' }}>
+                                <strong style={{ color: 'var(--forest-950)' }}>{it.domain}</strong>
+                                <code
+                                  style={{
+                                    padding: '1px 6px',
+                                    borderRadius: '5px',
+                                    backgroundColor: 'rgba(104, 143, 120, 0.14)',
+                                    border: '1px solid var(--border-sage)',
+                                    color: 'var(--forest-800)',
+                                    fontSize: '11px',
+                                    fontWeight: 700
+                                  }}
+                                >
+                                  {it.sampleLabel}
+                                </code>
+                              </div>
+                              <div style={{ color: 'var(--text-secondary)', fontSize: '11.5px' }}>
+                                {it.reason}
+                              </div>
+                            </div>
+                          ))}
+                      </div>
                     </div>
                   )}
                 </>

@@ -1420,6 +1420,33 @@
   min-height: 0;
 }
 
+.migration-excluded-scroll {
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--sage-500, #557B64) rgba(104, 143, 120, 0.14);
+}
+
+.migration-excluded-scroll::-webkit-scrollbar {
+  width: 8px;
+}
+
+.migration-excluded-scroll::-webkit-scrollbar-track {
+  background: rgba(104, 143, 120, 0.14);
+  border-radius: var(--radius-full);
+}
+
+.migration-excluded-scroll::-webkit-scrollbar-thumb {
+  background: var(--sage-500, #557B64);
+  border-radius: var(--radius-full);
+  border: 1px solid rgba(255, 255, 255, 0.45);
+}
+
+.migration-excluded-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--forest-700, #3A5A46);
+}
+
 .modal-tabs {
   display: flex;
   gap: 8px;

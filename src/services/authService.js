@@ -1,5 +1,22 @@
 import { supabase, isSupabaseConfigured } from './supabaseClient';
 
+const STANDARD_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+/**
+ * Normalizes an email address by trimming whitespace and lowercasing without altering its domain.
+ */
+export function normalizeEmailAddress(email) {
+  return String(email || '').trim().toLowerCase();
+}
+
+/**
+ * Validates any standard email address (Gmail, Outlook, Yahoo, university domains, etc.).
+ */
+export function isValidEmailAddress(email) {
+  const clean = normalizeEmailAddress(email);
+  return STANDARD_EMAIL_REGEX.test(clean);
+}
+
 function assertSupabaseReady() {
   if (!isSupabaseConfigured() || !supabase) {
     throw new Error('Supabase client is not configured. Check public environment variables.');
@@ -93,7 +110,10 @@ export async function ensureOwnCloudProfile(user) {
  */
 export async function signUpWithEmail({ email, password, fullName }) {
   assertSupabaseReady();
-  const cleanEmail = (email || '').trim().toLowerCase();
+  const cleanEmail = normalizeEmailAddress(email);
+  if (!isValidEmailAddress(cleanEmail)) {
+    throw new Error('Please enter a valid email address.');
+  }
   const cleanName = (fullName || '').trim() || 'Engineering Student';
 
   const { data, error } = await supabase.auth.signUp({
@@ -128,7 +148,10 @@ export async function signUpWithEmail({ email, password, fullName }) {
  */
 export async function signInWithEmail({ email, password }) {
   assertSupabaseReady();
-  const cleanEmail = (email || '').trim().toLowerCase();
+  const cleanEmail = normalizeEmailAddress(email);
+  if (!isValidEmailAddress(cleanEmail)) {
+    throw new Error('Please enter a valid email address.');
+  }
 
   const { data, error } = await supabase.auth.signInWithPassword({
     email: cleanEmail,

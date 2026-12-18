@@ -6,7 +6,9 @@ import {
 import {
   signInWithEmail,
   signUpWithEmail,
-  signOutAccount
+  signOutAccount,
+  isValidEmailAddress,
+  normalizeEmailAddress
 } from '../services/authService';
 import {
   BACKUP_FORMAT_VERSION,
@@ -77,8 +79,8 @@ export default function AuthModal({
       return;
     }
 
-    const trimmedEmail = email.trim();
-    if (!trimmedEmail || !trimmedEmail.includes('@')) {
+    const normalizedEmail = normalizeEmailAddress(email);
+    if (!isValidEmailAddress(normalizedEmail)) {
       setErrorMsg('Please enter a valid email address.');
       return;
     }
@@ -91,14 +93,14 @@ export default function AuthModal({
     try {
       if (mode === 'signup') {
         const res = await signUpWithEmail({
-          email: trimmedEmail,
+          email: normalizedEmail,
           password,
           fullName: fullName.trim() || localProfileName || 'Engineering Student'
         });
 
         if (res.requiresEmailConfirmation) {
           setInfoMsg(
-            `Account created for ${trimmedEmail}. Please check your inbox and verify your email address, then sign in.`
+            `Account created for ${normalizedEmail}. Please check your inbox and verify your email address, then sign in.`
           );
           onShowToast?.('Account created! Check your email to confirm.');
         } else {
@@ -107,9 +109,9 @@ export default function AuthModal({
           onClose?.();
         }
       } else {
-        const res = await signInWithEmail({ email: trimmedEmail, password });
+        const res = await signInWithEmail({ email: normalizedEmail, password });
         onAuthSuccess?.(res);
-        onShowToast?.(`Signed in as ${res.user?.email || trimmedEmail}`);
+        onShowToast?.(`Signed in as ${res.user?.email || normalizedEmail}`);
         onClose?.();
       }
     } catch (err) {
@@ -1058,10 +1060,11 @@ export default function AuthModal({
                 <input
                   id="auth-email"
                   type="email"
+                  inputMode="email"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="student@university.edu"
+                  placeholder="e.g. student@gmail.com"
                   autoComplete="email"
                   style={{
                     width: '100%',

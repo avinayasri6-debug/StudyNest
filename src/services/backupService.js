@@ -30,6 +30,7 @@ import {
   getSubjectOverrides,
   getDailyChallengeCompletions
 } from './storage';
+import { getStoredTasks } from '../data/tasksData';
 import {
   fetchUserCloudWorkspace,
   mapCloudProfileToLocal,
@@ -153,6 +154,7 @@ function countDomainItems(domains) {
     completedTopics: topicCount,
     assignments: (domains.assignments || []).length,
     tasks: (domains.tasks || []).length,
+    todayChecklist: (domains.todayChecklist || []).length,
     studySessions: (domains.studySessions || []).length,
     notes: (domains.notes || []).length,
     noteFolders: (domains.noteFolders || []).length,
@@ -589,6 +591,10 @@ export async function createStudentBackupPayload({ authSession = null, workspace
       cloudCore?.tasks || [],
       workspaceState.tasks || getTasks()
     ),
+    todayChecklist: mergeByIdForExport(
+      cloudExtended?.todayChecklist || [],
+      workspaceState.todayChecklist || getStoredTasks()
+    ),
     studySessions: mergeByIdForExport(
       cloudCore?.studySessions || [],
       workspaceState.studySessions || getStudySessions()
@@ -895,6 +901,11 @@ export async function validateAndPreviewBackup({ rawInput, currentUser = null } 
     return { ok: true, item: { ...t, id: String(t.id || `backup-task-${idx + 1}`) } };
   });
 
+  validateArray('todayChecklist', (t, idx) => {
+    if (!isPlainObject(t) || !String(t.title || '').trim()) return { ok: false, reason: 'missing checklist item title' };
+    return { ok: true, item: { ...t, id: String(t.id || `backup-today-${idx + 1}`) } };
+  });
+
   validateArray('studySessions', (s, idx) => {
     if (!isPlainObject(s)) return { ok: false, reason: 'not an object' };
     const mins = clampMinutes(s.minutes);
@@ -913,6 +924,25 @@ export async function validateAndPreviewBackup({ rawInput, currentUser = null } 
     }
     return { ok: true, item: { ...n, id: String(n.id || `backup-note-${idx + 1}`) } };
   });
+
+  const normalizeNoteIdArray = (rawVal, domainName) => {
+    if (rawVal === undefined) return [];
+    if (!Array.isArray(rawVal)) {
+      warnings.push(`Domain "${domainName}" was ignored because it is not an array.`);
+      invalidRecordCount++;
+      return [];
+    }
+    return Array.from(
+      new Set(
+        rawVal
+          .filter((id) => typeof id === 'string' || typeof id === 'number')
+          .map((id) => String(id).trim())
+          .filter(Boolean)
+      )
+    );
+  };
+  normalizedDomains.recentNoteIds = normalizeNoteIdArray(rawDomains.recentNoteIds, 'recentNoteIds');
+  normalizedDomains.revisedNoteIds = normalizeNoteIdArray(rawDomains.revisedNoteIds, 'revisedNoteIds');
 
   validateArray('plannedSessions', (p, idx) => {
     if (!isPlainObject(p) || !String(p.topic || '').trim()) return { ok: false, reason: 'missing topic' };
@@ -1182,6 +1212,15 @@ export async function validateAndPreviewBackup({ rawInput, currentUser = null } 
     cloudItems: cloudCore?.tasks || [],
     getNaturalKey: (t) => `${String(t.title || '').trim().toLowerCase()}::${t.dueDate || ''}`
   });
+
+  if (normalizedDomains.todayChecklist.length > 0) {
+    classifyList({
+      label: "Today's Quick Checklist",
+      backupItems: normalizedDomains.todayChecklist,
+      cloudItems: cloudExt?.todayChecklist || [],
+      getNaturalKey: (t) => `${String(t.title || '').trim().toLowerCase()}::${t.dueDate || ''}`
+    });
+  }
 
   classifyList({
     label: 'Study Sessions',
@@ -1628,36 +1667,47 @@ export async function applySafeCloudRestore({ previewResult, currentUser }) {
     })
   });
 
-  // 6. Study Tasks
+  // 6. Study Tasks & Today's Quick Checklist
+  const buildStudyTaskRow = (t, listScope, defaultTaskType) => {
+    const status = ['completed', 'in-progress', 'pending'].includes(t.status)
+      ? t.status
+      : t.completed
+      ? 'completed'
+      : 'pending';
+    return {
+      student_id: userId,
+      list_scope: listScope,
+      client_id: t.id,
+      title: t.title || 'Untitled Task',
+      description: t.description || '',
+      subject_name: t.subject || 'General Study',
+      subject_tag: t.subjectTag || null,
+      due_date: normalizeDateStr(t.dueDate || ''),
+      due_time: t.dueTime || null,
+      estimated_minutes: Number.isFinite(Number(t.estimatedMinutes)) ? Number(t.estimatedMinutes) : null,
+      priority: ['high', 'medium', 'low'].includes(t.priority) ? t.priority : 'medium',
+      task_type: t.type || defaultTaskType,
+      status,
+      completed: status === 'completed' || Boolean(t.completed)
+    };
+  };
+
   await restoreArrayDomain({
     items: d.tasks,
     cloudItems: cloudCore?.tasks || [],
     table: 'study_tasks',
     onConflict: 'student_id,list_scope,client_id',
     getNaturalKey: (t) => `${String(t.title || '').trim().toLowerCase()}::${t.dueDate || ''}`,
-    buildRow: (t) => {
-      const status = ['completed', 'in-progress', 'pending'].includes(t.status)
-        ? t.status
-        : t.completed
-        ? 'completed'
-        : 'pending';
-      return {
-        student_id: userId,
-        list_scope: 'planner',
-        client_id: t.id,
-        title: t.title || 'Untitled Task',
-        description: t.description || '',
-        subject_name: t.subject || 'General Study',
-        subject_tag: t.subjectTag || null,
-        due_date: normalizeDateStr(t.dueDate || ''),
-        due_time: t.dueTime || null,
-        estimated_minutes: Number.isFinite(Number(t.estimatedMinutes)) ? Number(t.estimatedMinutes) : null,
-        priority: ['high', 'medium', 'low'].includes(t.priority) ? t.priority : 'medium',
-        task_type: t.type || 'study',
-        status,
-        completed: status === 'completed' || Boolean(t.completed)
-      };
-    }
+    buildRow: (t) => buildStudyTaskRow(t, 'planner', 'study')
+  });
+
+  await restoreArrayDomain({
+    items: d.todayChecklist || [],
+    cloudItems: cloudExt?.todayChecklist || [],
+    table: 'study_tasks',
+    onConflict: 'student_id,list_scope,client_id',
+    getNaturalKey: (t) => `${String(t.title || '').trim().toLowerCase()}::${t.dueDate || ''}`,
+    buildRow: (t) => buildStudyTaskRow(t, 'today_checklist', 'checklist')
   });
 
   // 7. Study Sessions
@@ -1733,6 +1783,30 @@ export async function applySafeCloudRestore({ previewResult, currentUser }) {
       };
     }
   });
+
+  // Backfill revisedNoteIds / recentNoteIds flags on existing cloud notes that lacked them without overwriting newer content
+  const cloudNoteById = new Map((cloudCore?.notes || []).map((n) => [n.id, n]));
+  const noteFlagTargetIds = new Set([...revisedSet, ...recentOrder]);
+  for (const noteId of noteFlagTargetIds) {
+    const existingCloudNote = cloudNoteById.get(noteId);
+    if (!existingCloudNote) continue;
+    const patch = {};
+    if (revisedSet.has(noteId) && !existingCloudNote.isRevised) {
+      patch.is_revised = true;
+    }
+    const recentIdx = recentOrder.indexOf(noteId);
+    if (recentIdx >= 0 && !existingCloudNote.lastViewedAt) {
+      patch.last_viewed_at = new Date(Date.now() - recentIdx * 1000).toISOString();
+    }
+    if (Object.keys(patch).length > 0) {
+      const { error } = await supabase
+        .from('notes')
+        .update(patch)
+        .eq('student_id', userId)
+        .eq('client_id', noteId);
+      if (error) throw error;
+    }
+  }
 
   // 10. Planned Sessions & Upcoming Exams
   await restoreArrayDomain({

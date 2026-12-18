@@ -4,9 +4,11 @@ import {
 } from './cloudSyncService';
 import { fetchExtendedCloudDomains } from './backupService';
 import { parseSemesterNumber } from '../data/curriculumData';
+import { DEFAULT_VIDEO_PLAYLISTS } from '../data/videosData';
 
 export const DEFAULT_EXAM_IDS = new Set(['exam-1', 'exam-2', 'exam-3', 'exam-4']);
-const DEFAULT_PLAN_IDS = new Set(Array.from({ length: 12 }, (_, idx) => `plan-${idx + 1}`));
+export const DEFAULT_PLAN_IDS = new Set(Array.from({ length: 12 }, (_, idx) => `plan-${idx + 1}`));
+export const DEFAULT_PLAYLIST_IDS = new Set(DEFAULT_VIDEO_PLAYLISTS.map((p) => p.id));
 const VALID_PYTHON_MODULE_IDS = new Set(Array.from({ length: 15 }, (_, idx) => `py-mod-${idx + 1}`));
 
 /**
@@ -17,12 +19,46 @@ export function isBuiltInSampleExam(exam) {
 }
 
 /**
+ * Returns true when a planned study session is one of the built-in sample records (plan-1..plan-12).
+ */
+export function isBuiltInSamplePlannedSession(session) {
+  return Boolean(session && typeof session === 'object' && DEFAULT_PLAN_IDS.has(String(session.id || '').trim()));
+}
+
+/**
+ * Returns true when a video playlist is a built-in default template rather than a student-created custom playlist.
+ */
+export function isBuiltInSamplePlaylist(playlist) {
+  if (!playlist || typeof playlist !== 'object') return false;
+  if (playlist.isCustom === false) return true;
+  if (playlist.isCustom === true) return false;
+  const id = String(playlist.id || '').trim();
+  return DEFAULT_PLAYLIST_IDS.has(id) || (id.startsWith('pl-') && !id.startsWith('pl-custom-'));
+}
+
+/**
  * Filters a localStorage upcomingExams array down to genuine student-created migration candidates,
  * excluding built-in sample records without modifying the source array or localStorage.
  */
 export function filterMigratableUpcomingExams(exams) {
   if (!Array.isArray(exams)) return [];
   return exams.filter((exam) => !isBuiltInSampleExam(exam));
+}
+
+/**
+ * Filters a localStorage plannedSessions array down to genuine student-created migration candidates.
+ */
+export function filterMigratablePlannedSessions(sessions) {
+  if (!Array.isArray(sessions)) return [];
+  return sessions.filter((session) => !isBuiltInSamplePlannedSession(session));
+}
+
+/**
+ * Filters a localStorage videoPlaylists array down to genuine student-created custom playlists.
+ */
+export function filterMigratableVideoPlaylists(playlists) {
+  if (!Array.isArray(playlists)) return [];
+  return playlists.filter((playlist) => !isBuiltInSamplePlaylist(playlist));
 }
 
 /**
@@ -608,7 +644,11 @@ export async function generateMigrationPreview({ currentUser = null } = {}) {
           cloudItems: cloudList,
           validateItem: (p) => (isPlainObject(p) && String(p.topic || '').trim() && /^\d{4}-\d{2}-\d{2}$/.test(p.date || '') ? { ok: true } : { ok: false, reason: 'Invalid topic or YYYY-MM-DD date' }),
           getNaturalKey: (p) => `${p.date}::${String(p.topic || '').trim().toLowerCase()}::${p.startTime || ''}`,
-          isDefaultSample: (p) => DEFAULT_PLAN_IDS.has(p.id),
+          isExcludedSample: isBuiltInSamplePlannedSession,
+          getExcludedReason: (p) => {
+            const desc = [p?.subjectCode, p?.topic].filter(Boolean).join(' — ');
+            return `Built-in sample planned session${desc ? ` (${desc})` : ''} — excluded from migration; preserved locally`;
+          },
           areEquivalent: (l, c) => String(l.topic || '') === String(c.topic || '') && Boolean(l.completed) === Boolean(c.completed)
         })
       );
@@ -769,7 +809,11 @@ export async function generateMigrationPreview({ currentUser = null } = {}) {
           localItems: localList,
           cloudItems: cloudList,
           validateItem: (p) => (isPlainObject(p) && p.title ? { ok: true } : { ok: false, reason: 'Missing playlist title' }),
-          isDefaultSample: (p) => p.isCustom === false || String(p.id || '').startsWith('pl-'),
+          isExcludedSample: isBuiltInSamplePlaylist,
+          getExcludedReason: (p) => {
+            const desc = p?.title ? ` (${p.title})` : '';
+            return `Built-in course playlist${desc} — excluded from migration; preserved locally`;
+          },
           areEquivalent: (l, c) => JSON.stringify(l.videoIds || []) === JSON.stringify(c.videoIds || []) && String(l.title || '') === String(c.title || '')
         })
       );

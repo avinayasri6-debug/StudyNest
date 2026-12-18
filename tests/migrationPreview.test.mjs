@@ -84,7 +84,11 @@ try {
   const {
     generateMigrationPreview,
     isBuiltInSampleExam,
-    filterMigratableUpcomingExams
+    filterMigratableUpcomingExams,
+    isBuiltInSamplePlannedSession,
+    filterMigratablePlannedSessions,
+    isBuiltInSamplePlaylist,
+    filterMigratableVideoPlaylists
   } = await vite.ssrLoadModule('/src/services/migrationPreviewService.js');
 
   // 1. Direct helper checks
@@ -156,7 +160,68 @@ try {
   assert.equal(examRowC.manualAttentionCount, 1);
   assert.equal(storageC.writes.length, 0);
 
-  console.log('MIGRATION_PREVIEW_TESTS_PASS: 4 suites passed (samples excluded, genuine exams preserved, localStorage untouched)');
+  // 5. Planned sessions: plan-1..plan-12 excluded while genuine student sessions remain eligible
+  const samplePlans = Array.from({ length: 12 }, (_, idx) => ({
+    id: `plan-${idx + 1}`,
+    date: '2026-12-20',
+    topic: `Built-in Sample Topic ${idx + 1}`,
+    subjectCode: 'MATH 101'
+  }));
+  const genuinePlans = [
+    { id: 'plan-1766051234567', date: '2027-01-12', topic: 'Student Custom Calculus Revision', subjectCode: 'MATH 101' }
+  ];
+  samplePlans.forEach((p) => assert.equal(isBuiltInSamplePlannedSession(p), true));
+  genuinePlans.forEach((p) => assert.equal(isBuiltInSamplePlannedSession(p), false));
+  assert.deepEqual(
+    filterMigratablePlannedSessions([...samplePlans, ...genuinePlans]).map((p) => p.id),
+    ['plan-1766051234567']
+  );
+
+  // 6. Video playlists: default pl-* and isCustom === false excluded while genuine custom pl-custom-* retained
+  const samplePlaylists = [
+    { id: 'pl-phy-nptel', title: 'NPTEL Physics Playlist', videoIds: ['v1'], isCustom: false },
+    { id: 'pl-math-complete', title: 'Engineering Mathematics Master Series', videoIds: ['v2'], isCustom: false },
+    { id: 'pl-legacy-default', title: 'Legacy Built-in Playlist', videoIds: ['v3'] }
+  ];
+  const genuinePlaylists = [
+    { id: 'pl-custom-1766051234567', title: 'My Finals Revision Playlist', videoIds: ['v1', 'v2'], isCustom: true },
+    { id: 'custom-playlist-2', title: 'Weekend Coding Prep', videoIds: ['v4'] }
+  ];
+  samplePlaylists.forEach((pl) => assert.equal(isBuiltInSamplePlaylist(pl), true, `Expected ${pl.id} to be sample`));
+  genuinePlaylists.forEach((pl) => assert.equal(isBuiltInSamplePlaylist(pl), false, `Expected ${pl.id} to be genuine`));
+  assert.deepEqual(
+    filterMigratableVideoPlaylists([...samplePlaylists, ...genuinePlaylists]).map((p) => p.id),
+    ['pl-custom-1766051234567', 'custom-playlist-2']
+  );
+
+  const mixedSamplesPayload = {
+    studynest_upcoming_exams_v2: JSON.stringify([...SAMPLE_EXAMS, ...GENUINE_EXAMS]),
+    studynest_planned_sessions_v2: JSON.stringify([...samplePlans, ...genuinePlans]),
+    studynest_video_playlists_v1: JSON.stringify([...samplePlaylists, ...genuinePlaylists])
+  };
+  const storageD = createMemoryStorage(mixedSamplesPayload);
+  globalThis.localStorage = storageD.api;
+
+  const previewD = await generateMigrationPreview({ currentUser: null });
+  const planRowD = previewD.domainRows.find((r) => r.domainKey === 'plannedSessions');
+  const plRowD = previewD.domainRows.find((r) => r.domainKey === 'videoPlaylists');
+
+  assert.equal(planRowD.localCount, 13);
+  assert.equal(planRowD.excludedSampleCount, 12);
+  assert.equal(planRowD.safeToMigrateCount, 1);
+  assert.equal(planRowD.manualAttentionCount, 0);
+
+  assert.equal(plRowD.localCount, 5);
+  assert.equal(plRowD.excludedSampleCount, 3);
+  assert.equal(plRowD.safeToMigrateCount, 2);
+  assert.equal(plRowD.manualAttentionCount, 0);
+
+  assert.equal(previewD.totals.totalExcludedSamples, 19); // 4 exams + 12 plans + 3 playlists
+  assert.equal(previewD.totals.totalSafeToMigrate, 5); // 2 genuine exams + 1 genuine plan + 2 genuine playlists
+  assert.equal(previewD.totals.totalManualAttention, 0);
+  assert.equal(storageD.writes.length, 0);
+
+  console.log('MIGRATION_PREVIEW_TESTS_PASS: 6 suites passed (exams/plans/playlists samples excluded, genuine records preserved, localStorage untouched)');
 } finally {
   delete globalThis.localStorage;
   await vite.close();

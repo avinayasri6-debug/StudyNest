@@ -349,7 +349,176 @@ try {
   assert.deepEqual(legacyPreview.normalizedDomains.recentNoteIds, []);
   assert.deepEqual(legacyPreview.normalizedDomains.revisedNoteIds, []);
 
-  console.log('BACKUP_COMPLETENESS_TESTS_PASS: 5 suites passed (todayChecklist export/validate/restore, note references, duplicate prevention, cross-account protection, legacy compatibility)');
+  // 6. Backup containing ONLY dailyChallenges (must count in preview & enable restore)
+  const dailyOnlyBackup = {
+    formatVersion: BACKUP_FORMAT_VERSION,
+    createdAt: '2026-12-19T10:00:00.000Z',
+    sourceAccount: { userId: studentA.id, email: studentA.email, mode: 'authenticated' },
+    domains: {
+      dailyChallenges: {
+        'chal-2026-12-19': { optionChosen: 2, isCorrect: true, completedAt: '2026-12-19T09:30:00.000Z' }
+      }
+    }
+  };
+  const dailyOnlyPreview = await validateAndPreviewBackup({ rawInput: dailyOnlyBackup, currentUser: studentA });
+  assert.equal(dailyOnlyPreview.valid, true);
+  assert.equal(dailyOnlyPreview.canApply, true);
+  assert.equal(dailyOnlyPreview.previewSummary.totalInBackup, 1);
+  assert.equal(dailyOnlyPreview.previewSummary.totalToAdd, 1);
+  const dailyRow = dailyOnlyPreview.domainRows.find((r) => r.label === 'Daily Engineering Challenges');
+  assert.ok(dailyRow, 'Expected Daily Engineering Challenges row in preview');
+  assert.equal(dailyRow.inBackup, 1);
+  assert.equal(dailyRow.toAdd, 1);
+
+  const dailyRestoreRes = await applySafeCloudRestore({ previewResult: dailyOnlyPreview, currentUser: studentA });
+  assert.equal(dailyRestoreRes.appliedCount, 1);
+  assert.equal(db.daily_challenge_completions.length, 1);
+  assert.equal(db.daily_challenge_completions[0].challenge_id, 'chal-2026-12-19');
+
+  // 7. Backup containing ONLY pythonSavedCode (with empty pythonPracticeProgress)
+  const savedCodeOnlyBackup = {
+    formatVersion: BACKUP_FORMAT_VERSION,
+    createdAt: '2026-12-19T10:05:00.000Z',
+    sourceAccount: { userId: studentA.id, email: studentA.email, mode: 'authenticated' },
+    domains: {
+      pythonPracticeProgress: {},
+      pythonSavedCode: {
+        'py-ex-draft-only': 'def solve(x):\n    return x * 2'
+      }
+    }
+  };
+  const savedCodePreview = await validateAndPreviewBackup({ rawInput: savedCodeOnlyBackup, currentUser: studentA });
+  assert.equal(savedCodePreview.valid, true);
+  assert.equal(savedCodePreview.canApply, true);
+  assert.equal(savedCodePreview.previewSummary.totalInBackup, 1);
+  assert.equal(savedCodePreview.previewSummary.totalToAdd, 1);
+  const pyRow = savedCodePreview.domainRows.find((r) => r.label === 'Python Academy Progress');
+  assert.ok(pyRow, 'Expected Python Academy Progress row when only pythonSavedCode exists');
+  assert.equal(pyRow.inBackup, 1);
+  assert.equal(pyRow.toAdd, 1);
+
+  const savedCodeRestoreRes = await applySafeCloudRestore({ previewResult: savedCodePreview, currentUser: studentA });
+  assert.equal(savedCodeRestoreRes.appliedCount, 1);
+  const restoredDraftRow = db.python_exercise_progress.find((r) => r.exercise_id === 'py-ex-draft-only');
+  assert.ok(restoredDraftRow, 'Expected pythonSavedCode-only item to restore into python_exercise_progress');
+  assert.equal(restoredDraftRow.saved_code, 'def solve(x):\n    return x * 2');
+
+  // 8. Export merge with differing local vs cloud timestamps (newer local wins; newer cloud wins)
+  db.python_exercise_progress.push(
+    {
+      student_id: 'student-a-uuid',
+      exercise_id: 'py-ex-local-newer',
+      solved: false,
+      tests_passed: 1,
+      total_tests: 3,
+      updated_at: '2026-12-18T10:00:00.000Z'
+    },
+    {
+      student_id: 'student-a-uuid',
+      exercise_id: 'py-ex-cloud-newer',
+      solved: true,
+      tests_passed: 3,
+      total_tests: 3,
+      updated_at: '2026-12-19T11:00:00.000Z'
+    }
+  );
+  db.daily_challenge_completions.push(
+    {
+      student_id: 'student-a-uuid',
+      challenge_id: 'chal-local-newer',
+      option_chosen: 0,
+      is_correct: false,
+      completed_at: '2026-12-18T08:00:00.000Z',
+      updated_at: '2026-12-18T08:00:00.000Z'
+    },
+    {
+      student_id: 'student-a-uuid',
+      challenge_id: 'chal-cloud-newer',
+      option_chosen: 3,
+      is_correct: true,
+      completed_at: '2026-12-19T11:30:00.000Z',
+      updated_at: '2026-12-19T11:30:00.000Z'
+    }
+  );
+  db.video_progress.push(
+    {
+      student_id: 'student-a-uuid',
+      video_id: 'vid-local-newer',
+      is_completed: false,
+      is_watch_later: false,
+      last_watched_at: '2026-12-18T09:00:00.000Z',
+      progress_seconds: 120,
+      video_title: 'Older Cloud Video'
+    },
+    {
+      student_id: 'student-a-uuid',
+      video_id: 'vid-cloud-newer',
+      is_completed: false,
+      is_watch_later: false,
+      last_watched_at: '2026-12-19T12:00:00.000Z',
+      progress_seconds: 480,
+      video_title: 'Newer Cloud Video'
+    }
+  );
+
+  // 9. Missing timestamps: preserves existing cloud-precedence behavior without inventing timestamps
+  db.python_exercise_progress.push({
+    student_id: 'student-a-uuid',
+    exercise_id: 'py-ex-missing-ts',
+    solved: true,
+    tests_passed: 2,
+    total_tests: 2,
+    updated_at: null
+  });
+  db.daily_challenge_completions.push({
+    student_id: 'student-a-uuid',
+    challenge_id: 'chal-missing-ts',
+    option_chosen: 2,
+    is_correct: true,
+    completed_at: null,
+    updated_at: null
+  });
+
+  const tsMergeMem = createMemoryStorage({
+    ...sampleSeedStorage,
+    studynest_python_practice_v2: JSON.stringify({
+      'py-ex-local-newer': { solved: true, testsPassed: 3, totalTests: 3, updatedAt: '2026-12-19T12:00:00.000Z' },
+      'py-ex-cloud-newer': { solved: false, testsPassed: 1, totalTests: 3, updatedAt: '2026-12-18T09:00:00.000Z' },
+      'py-ex-missing-ts': { solved: false, testsPassed: 0, totalTests: 2 }
+    }),
+    studynest_python_saved_code_v2: JSON.stringify({
+      'py-ex-draft-only': 'print("local draft")'
+    }),
+    studynest_daily_challenges_v1: JSON.stringify({
+      'chal-local-newer': { optionChosen: 1, isCorrect: true, completedAt: '2026-12-19T12:15:00.000Z' },
+      'chal-cloud-newer': { optionChosen: 0, isCorrect: false, completedAt: '2026-12-18T07:00:00.000Z' },
+      'chal-missing-ts': { optionChosen: 0, isCorrect: false }
+    }),
+    studynest_recently_watched_videos_v1: JSON.stringify([
+      { videoId: 'vid-local-newer', watchedAt: '2026-12-19T12:30:00.000Z', progressSeconds: 360, title: 'Newer Local Video' },
+      { videoId: 'vid-cloud-newer', watchedAt: '2026-12-18T06:00:00.000Z', progressSeconds: 60, title: 'Older Local Video' },
+      { videoId: 'vid-missing-ts', progressSeconds: 45, title: 'No Timestamp Video' }
+    ])
+  });
+  globalThis.localStorage = tsMergeMem.api;
+
+  const mergedExport = await createStudentBackupPayload({ authSession: { user: studentA }, workspaceState: {} });
+  // Newer local entries preserved over older cloud entries
+  assert.equal(mergedExport.domains.pythonPracticeProgress['py-ex-local-newer'].solved, true);
+  assert.equal(mergedExport.domains.dailyChallenges['chal-local-newer'].isCorrect, true);
+  assert.equal(mergedExport.domains.recentlyWatchedVideos.find((v) => v.videoId === 'vid-local-newer').progressSeconds, 360);
+  // Newer cloud entries preserved over older local entries
+  assert.equal(mergedExport.domains.pythonPracticeProgress['py-ex-cloud-newer'].solved, true);
+  assert.equal(mergedExport.domains.dailyChallenges['chal-cloud-newer'].isCorrect, true);
+  assert.equal(mergedExport.domains.recentlyWatchedVideos.find((v) => v.videoId === 'vid-cloud-newer').progressSeconds, 480);
+  // Missing timestamps preserve existing behavior without inventing timestamps
+  assert.equal(mergedExport.domains.pythonPracticeProgress['py-ex-missing-ts'].solved, true);
+  assert.equal(mergedExport.domains.dailyChallenges['chal-missing-ts'].optionChosen, 2);
+  const missingTsVid = mergedExport.domains.recentlyWatchedVideos.find((v) => v.videoId === 'vid-missing-ts');
+  assert.equal(missingTsVid.watchedAt, undefined);
+  assert.equal(tsMergeMem.writes.length, 0);
+
+  console.log('BACKUP_COMPLETENESS_TESTS_PASS: 9 suites passed (todayChecklist, note references, dailyChallenges-only & pythonSavedCode-only preview/restore, timestamp-aware merge, missing timestamps, duplicate/ownership protection, legacy compatibility)');
 } finally {
   delete globalThis.localStorage;
   await vite.close();

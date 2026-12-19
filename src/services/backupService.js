@@ -142,6 +142,76 @@ function mergeByIdForExport(primary = [], secondary = []) {
   return Array.from(map.values());
 }
 
+/**
+ * Merges local and cloud dictionary entries by key using timestamps when available.
+ * Older cloud entries never overwrite newer local entries; missing/ambiguous timestamps
+ * preserve the existing cloud-precedence fallback without inventing timestamps.
+ */
+function mergeTimestampedMapsForExport(
+  localMap = {},
+  cloudMap = {},
+  getTs = (entry) => parseTsMs(entry?.updatedAt)
+) {
+  const merged = {};
+  const safeLocal = isPlainObject(localMap) ? localMap : {};
+  const safeCloud = isPlainObject(cloudMap) ? cloudMap : {};
+  const allKeys = new Set([...Object.keys(safeLocal), ...Object.keys(safeCloud)]);
+
+  allKeys.forEach((key) => {
+    const hasLocal = Object.prototype.hasOwnProperty.call(safeLocal, key);
+    const hasCloud = Object.prototype.hasOwnProperty.call(safeCloud, key);
+    if (hasLocal && !hasCloud) {
+      merged[key] = stripUntrustedOwnershipFields(safeLocal[key]);
+      return;
+    }
+    if (!hasLocal && hasCloud) {
+      merged[key] = stripUntrustedOwnershipFields(safeCloud[key]);
+      return;
+    }
+
+    const localVal = safeLocal[key];
+    const cloudVal = safeCloud[key];
+    const localMs = getTs(localVal);
+    const cloudMs = getTs(cloudVal);
+    const winner = localMs > 0 && (cloudMs === 0 || localMs > cloudMs) ? localVal : cloudVal;
+    merged[key] = stripUntrustedOwnershipFields(winner);
+  });
+
+  return merged;
+}
+
+/**
+ * Merges recentlyWatchedVideos by videoId using watchedAt timestamps so older cloud data
+ * cannot overwrite newer local watch history. Missing timestamps preserve existing fallback order.
+ */
+function mergeRecentlyWatchedForExport(localList = [], cloudList = []) {
+  const byVideoId = new Map();
+  (Array.isArray(localList) ? localList : []).forEach((v) => {
+    if (!v?.videoId) return;
+    byVideoId.set(v.videoId, stripUntrustedOwnershipFields(v));
+  });
+
+  (Array.isArray(cloudList) ? cloudList : []).forEach((cloudItem) => {
+    if (!cloudItem?.videoId) return;
+    const cleanCloud = stripUntrustedOwnershipFields(cloudItem);
+    const localItem = byVideoId.get(cloudItem.videoId);
+    if (!localItem) {
+      byVideoId.set(cloudItem.videoId, cleanCloud);
+      return;
+    }
+    const localMs = parseTsMs(localItem.watchedAt || localItem.updatedAt);
+    const cloudMs = parseTsMs(cleanCloud.watchedAt || cleanCloud.updatedAt);
+    if (localMs > 0 && (cloudMs === 0 || localMs > cloudMs)) {
+      return;
+    }
+    byVideoId.set(cloudItem.videoId, cleanCloud);
+  });
+
+  return Array.from(byVideoId.values()).sort(
+    (a, b) => parseTsMs(b.watchedAt || b.updatedAt) - parseTsMs(a.watchedAt || a.updatedAt)
+  );
+}
+
 function countDomainItems(domains) {
   const topicCount = Object.values(domains.completedTopics || {}).reduce(
     (sum, arr) => sum + (Array.isArray(arr) ? arr.length : 0),
@@ -161,7 +231,10 @@ function countDomainItems(domains) {
     plannedSessions: (domains.plannedSessions || []).length,
     upcomingExams: (domains.upcomingExams || []).length,
     pythonCompletedLessons: (domains.pythonCompletedLessons || []).length,
-    pythonPracticeExercises: Object.keys(domains.pythonPracticeProgress || {}).length,
+    pythonPracticeExercises: new Set([
+      ...Object.keys(domains.pythonPracticeProgress || {}),
+      ...Object.keys(domains.pythonSavedCode || {})
+    ]).size,
     completedVideos: (domains.completedVideos || []).length,
     watchLaterVideos: (domains.watchLaterVideos || []).length,
     recentlyWatchedVideos: (domains.recentlyWatchedVideos || []).length,
@@ -554,8 +627,15 @@ export async function createStudentBackupPayload({ authSession = null, workspace
   } catch {
     pythonSavedCode = {};
   }
+  // Note: studynest_python_saved_code_v2 stores plain code strings without draft timestamps,
+  // so missing timestamps preserve existing cloud-precedence fallback without inventing timestamps.
   if (cloudExtended?.pythonSavedCode) {
-    pythonSavedCode = { ...pythonSavedCode, ...cloudExtended.pythonSavedCode };
+    pythonSavedCode = stripUntrustedOwnershipFields({
+      ...pythonSavedCode,
+      ...cloudExtended.pythonSavedCode
+    });
+  } else {
+    pythonSavedCode = stripUntrustedOwnershipFields(pythonSavedCode);
   }
 
   const completedVideosSet = new Set([
@@ -618,10 +698,11 @@ export async function createStudentBackupPayload({ authSession = null, workspace
       workspaceState.upcomingExams || getUpcomingExams()
     ),
     pythonCompletedLessons: Array.from(pyModulesSet),
-    pythonPracticeProgress: {
-      ...getPythonPracticeProgress(),
-      ...(cloudExtended?.pythonPracticeProgress || {})
-    },
+    pythonPracticeProgress: mergeTimestampedMapsForExport(
+      getPythonPracticeProgress(),
+      cloudExtended?.pythonPracticeProgress || {},
+      (entry) => parseTsMs(entry?.updatedAt || entry?.solvedAt)
+    ),
     pythonPracticeHistory: mergeByIdForExport(
       cloudExtended?.pythonPracticeHistory || [],
       getPythonPracticeHistory()
@@ -629,10 +710,10 @@ export async function createStudentBackupPayload({ authSession = null, workspace
     pythonSavedCode,
     completedVideos: Array.from(completedVideosSet),
     watchLaterVideos: Array.from(watchLaterSet),
-    recentlyWatchedVideos: [
-      ...(cloudExtended?.recentlyWatchedVideos || []),
-      ...(workspaceState.recentlyWatchedVideos || getRecentlyWatchedVideos())
-    ].filter((v, idx, arr) => v?.videoId && arr.findIndex((x) => x.videoId === v.videoId) === idx),
+    recentlyWatchedVideos: mergeRecentlyWatchedForExport(
+      workspaceState.recentlyWatchedVideos || getRecentlyWatchedVideos(),
+      cloudExtended?.recentlyWatchedVideos || []
+    ),
     customVideos: mergeByIdForExport(
       cloudExtended?.customVideos || [],
       workspaceState.customVideos || getCustomVideos()
@@ -662,10 +743,11 @@ export async function createStudentBackupPayload({ authSession = null, workspace
       cloudExtended?.quizHistory || [],
       workspaceState.quizHistory || getQuizHistory()
     ),
-    dailyChallenges: {
-      ...getDailyChallengeCompletions(),
-      ...(cloudExtended?.dailyChallenges || {})
-    },
+    dailyChallenges: mergeTimestampedMapsForExport(
+      getDailyChallengeCompletions(),
+      cloudExtended?.dailyChallenges || {},
+      (entry) => parseTsMs(entry?.updatedAt || entry?.completedAt)
+    ),
     aiConversations: mergeByIdForExport(
       cloudExtended?.aiConversations || [],
       workspaceState.aiConversations || getAIConversations()
@@ -1275,23 +1357,76 @@ export async function validateAndPreviewBackup({ rawInput, currentUser = null } 
     allowUpdate: true
   });
 
+  const cloudPyMod = new Set(cloudExt?.pythonCompletedLessons || []);
+  const cloudPyEx = cloudExt?.pythonPracticeProgress || {};
+  const cloudPyHistIds = new Set((cloudExt?.pythonPracticeHistory || []).map((h) => h.id));
+  const mergedPyExIds = Array.from(
+    new Set([
+      ...Object.keys(normalizedDomains.pythonPracticeProgress || {}),
+      ...Object.keys(normalizedDomains.pythonSavedCode || {})
+    ])
+  );
   const pyTotalBackup =
     normalizedDomains.pythonCompletedLessons.length +
-    Object.keys(normalizedDomains.pythonPracticeProgress).length +
+    mergedPyExIds.length +
     normalizedDomains.pythonPracticeHistory.length;
+
   if (pyTotalBackup > 0) {
-    const cloudPyMod = new Set(cloudExt?.pythonCompletedLessons || []);
-    const cloudPyEx = new Set(Object.keys(cloudExt?.pythonPracticeProgress || {}));
-    const newPyCount =
-      normalizedDomains.pythonCompletedLessons.filter((id) => !cloudPyMod.has(id)).length +
-      Object.keys(normalizedDomains.pythonPracticeProgress).filter((id) => !cloudPyEx.has(id)).length;
+    let pyToAdd = 0;
+    let pyToUpdate = 0;
+    let pySkippedNewer = 0;
+    let pySkippedDup = 0;
+
+    normalizedDomains.pythonCompletedLessons.forEach((id) => {
+      if (cloudPyMod.has(id)) pySkippedDup++;
+      else pyToAdd++;
+    });
+
+    mergedPyExIds.forEach((exId) => {
+      const entry = normalizedDomains.pythonPracticeProgress?.[exId] || {};
+      const existing = cloudPyEx[exId];
+      if (!existing) {
+        pyToAdd++;
+      } else {
+        const backupMs = parseTsMs(entry.updatedAt || entry.solvedAt || parsed.createdAt);
+        const cloudMs = parseTsMs(existing.updatedAt);
+        if (backupMs > cloudMs) {
+          pyToUpdate++;
+        } else {
+          pySkippedNewer++;
+        }
+      }
+    });
+
+    normalizedDomains.pythonPracticeHistory.forEach((h) => {
+      if (cloudPyHistIds.has(h.id)) pySkippedDup++;
+      else pyToAdd++;
+    });
+
     domainRows.push({
       label: 'Python Academy Progress',
       inBackup: pyTotalBackup,
-      toAdd: newPyCount,
-      toUpdate: 0,
-      skippedNewerCloud: 0,
-      skippedDuplicate: pyTotalBackup - newPyCount
+      toAdd: pyToAdd,
+      toUpdate: pyToUpdate,
+      skippedNewerCloud: pySkippedNewer,
+      skippedDuplicate: pySkippedDup
+    });
+  }
+
+  const dailyBackupEntries = Object.entries(normalizedDomains.dailyChallenges || {})
+    .filter(([, entry]) => isPlainObject(entry))
+    .map(([id, entry]) => ({ id, ...entry }));
+  if (dailyBackupEntries.length > 0) {
+    const cloudDailyEntries = Object.entries(cloudExt?.dailyChallenges || {})
+      .filter(([, entry]) => isPlainObject(entry))
+      .map(([id, entry]) => ({ id, ...entry }));
+    classifyList({
+      label: 'Daily Engineering Challenges',
+      backupItems: dailyBackupEntries,
+      cloudItems: cloudDailyEntries,
+      getBackupTs: (x) => parseTsMs(x.updatedAt || x.completedAt || parsed.createdAt),
+      getCloudTs: (x) => parseTsMs(x.updatedAt || x.completedAt),
+      allowUpdate: true
     });
   }
 
